@@ -164,8 +164,8 @@ HELP;
         return implode("\n", $lines);
     }
 
-    /** Return a merged Composer file; existing scripts and other settings are preserved. */
-    private function prepareAliases(string $root, array $config): ?string
+    /** Return an updated Composer file, preserving custom scripts and other settings. */
+    private function prepareAliases(string $root, array $config, bool $removeInactive = false): ?string
     {
         $file = $root . '/composer.json';
         if (!is_file($file)) {
@@ -178,25 +178,43 @@ HELP;
         }
         $composer->scripts ??= new \stdClass();
         $shortcuts = ['sync' => 'site-sync'];
+        $inactiveShortcuts = [];
         foreach (($config['environments'] ?? []) as $environment => $server) {
-            if (!is_array($server) || !in_array($environment, ['production', 'staging'], true)) {
+            $active = is_array($server);
+            if (!in_array($environment, ['production', 'staging'], true) || (!$active && !$removeInactive)) {
                 continue;
             }
             foreach (array_keys($config['paths'] ?? []) as $type) {
                 // Script names must remain simple command names; arbitrary configured paths
                 // are still available through the general composer sync shortcut.
                 if (!preg_match('/\A[a-zA-Z0-9][a-zA-Z0-9_-]*\z/', (string) $type)) {
-                    echo "Skipping shortcuts for path name: {$type}. Use composer sync instead.\n";
+                    if ($active) {
+                        echo "Skipping shortcuts for path name: {$type}. Use composer sync instead.\n";
+                    }
                     continue;
                 }
                 foreach ($type === 'logs' ? ['pull'] : ['pull', 'push'] as $direction) {
-                    $shortcuts["{$direction}-{$environment}-{$type}"] = "site-sync {$direction} {$environment} " . escapeshellarg((string) $type);
+                    $name = "{$direction}-{$environment}-{$type}";
+                    $command = "site-sync {$direction} {$environment} " . escapeshellarg((string) $type);
+                    if ($active) {
+                        $shortcuts[$name] = $command;
+                    } else {
+                        $inactiveShortcuts[$name] = $command;
+                    }
                 }
             }
         }
         $changed = false;
+        $disableTimeout = 'Composer\\Config::disableProcessTimeout';
+        foreach ($inactiveShortcuts as $name => $command) {
+            if (($composer->scripts->{$name} ?? null) === [$disableTimeout, $command]) {
+                unset($composer->scripts->{$name});
+                echo "Removing Composer shortcut: composer {$name}\n";
+                $changed = true;
+            }
+        }
         foreach ($shortcuts as $name => $command) {
-            $script = ['Composer\\Config::disableProcessTimeout', $command];
+            $script = [$disableTimeout, $command];
             if (property_exists($composer->scripts, $name)) {
                 if ($composer->scripts->{$name} !== $script) {
                     echo "Keeping existing Composer script: {$name} (name already in use).\n";
@@ -208,7 +226,7 @@ HELP;
             $changed = true;
         }
         if (!$changed) {
-            echo "No Composer shortcuts to add.\n";
+            echo $removeInactive ? "No Composer shortcuts to update.\n" : "No Composer shortcuts to add.\n";
             return null;
         }
         $source = json_encode($composer, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR);
@@ -257,8 +275,9 @@ HELP;
         $config = ['environments' => $environments, 'paths' => $paths];
         $composerSource = null;
         if (is_file($root . '/composer.json')) {
-            if ($this->yesNo('Add Composer shortcuts? (yes/no)', 'yes')) {
-                $composerSource = $this->prepareAliases($root, $config);
+            $action = $edit ? 'Update' : 'Add';
+            if ($this->yesNo("{$action} Composer shortcuts? (yes/no)", 'yes')) {
+                $composerSource = $this->prepareAliases($root, $config, removeInactive: $edit);
             }
         } else {
             echo "No composer.json found; skipping Composer shortcuts.\n";

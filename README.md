@@ -38,7 +38,7 @@ The setup wizard asks for:
 - Whether to configure production and staging (either or both).
 - SSH host or IP, SSH user and remote project directory for each selected environment.
 - Separate local and remote paths for content, accounts and logs.
-- Whether to add Composer shortcuts (defaults to `yes` when `composer.json` exists).
+- Whether to add or update Composer shortcuts (defaults to `yes` when `composer.json` exists).
 
 It previews the configuration before saving `site-sync.php`. Use
 `vendor/bin/site-sync init --edit` to update it; existing values become defaults
@@ -204,9 +204,11 @@ vendor/bin/site-sync aliases
 ```
 
 Both `init` and `aliases` accept `--project=/path/to/site`. Existing Composer
-settings and scripts are preserved. If a shortcut name is already in use, Site Sync
-reports the conflict and keeps the existing script. Repeating alias generation
-does not change scripts already generated. Shortcuts are never removed automatically.
+settings and custom scripts are preserved. If a shortcut name is already in use,
+Site Sync reports the conflict and keeps the existing script.
+During `init --edit`, accept `Update Composer shortcuts?` to remove generated
+shortcuts for disabled environments. Site Sync identifies them by their exact
+script name and command. Answer `no` to leave `composer.json` untouched.
 
 If there is no `composer.json`, `init` saves the configuration and skips shortcuts.
 The `aliases` command requires an existing `composer.json` and `site-sync.php`.

@@ -142,14 +142,21 @@ MOCK);
     // A staging-only project can be created, edited and synchronized without production.
     $stagingProject = $base . '/staging-only';
     mkdir($stagingProject);
-    $stagingAnswers = implode("\n", ['no', 'yes', '127.0.0.2', '', 'staging.test', '', '', '', '', '', '', 'yes']) . "\n";
+    $stagingComposer = $stagingProject . '/composer.json';
+    file_put_contents($stagingComposer, '{"scripts":{"test":"echo original"}}' . "\n");
+    $stagingAnswers = "no\nyes\n127.0.0.2\n\nstaging.test\n" . str_repeat("\n", 7) . "yes\n";
     ok($run(['init'], $stagingAnswers, $stagingProject));
     $stagingFile = $stagingProject . '/site-sync.php';
     $stagingConfig = require $stagingFile;
     check($stagingConfig['environments']['production'] === null, 'Production should be optional.');
     check($stagingConfig['environments']['staging']['host'] === '127.0.0.2', 'Staging-only wizard failed.');
+    $stagingScripts = json_decode(file_get_contents($stagingComposer), true, flags: JSON_THROW_ON_ERROR)['scripts'];
+    check(array_keys($stagingScripts) === [
+        'test', 'sync', 'pull-staging-content', 'push-staging-content',
+        'pull-staging-accounts', 'push-staging-accounts', 'pull-staging-logs',
+    ], 'Staging-only setup generated the wrong Composer shortcuts.');
     $stagingOriginal = file_get_contents($stagingFile);
-    ok($run(['init', '--edit'], str_repeat("\n", 11) . "yes\n", $stagingProject));
+    ok($run(['init', '--edit'], str_repeat("\n", 12) . "yes\n", $stagingProject));
     check(file_get_contents($stagingFile) === $stagingOriginal, 'Edit defaults enabled absent production.');
     mkdir($stagingProject . '/content');
     ok($run(['pull', 'staging', 'content', '--dry-run'], cwd: $stagingProject));
@@ -162,10 +169,29 @@ MOCK);
     check(file_get_contents($stagingFile) === $stagingOriginal, 'Rejected edit changed configuration.');
     check($run(['init', '--edit'], "maybe\n", $stagingProject)['code'] === 1, 'Invalid environment choice accepted.');
     check(file_get_contents($stagingFile) === $stagingOriginal, 'Invalid choice changed configuration.');
-    ok($run(['init', '--edit'], "yes\n127.0.0.1\n\nexample.test\n" . str_repeat("\n", 10) . "yes\n", $stagingProject));
+    ok($run(['init', '--edit'], "yes\n127.0.0.1\n\nexample.test\n" . str_repeat("\n", 11) . "yes\n", $stagingProject));
     $stagingConfig = require $stagingFile;
     check($stagingConfig['environments']['production']['host'] === '127.0.0.1', 'Could not add production later.');
     check($stagingConfig['environments']['staging']['host'] === '127.0.0.2', 'Adding production changed staging.');
+    $bothComposer = file_get_contents($stagingComposer);
+    ok($run(['init', '--edit'], "\n127.0.0.3\n" . str_repeat("\n", 13) . "yes\n", $stagingProject));
+    check((require $stagingFile)['environments']['production']['host'] === '127.0.0.3', 'Production host was not updated.');
+    check(file_get_contents($stagingComposer) === $bothComposer, 'Updating the production host changed Composer shortcuts.');
+
+    $bothSettings = json_decode($bothComposer, true, flags: JSON_THROW_ON_ERROR);
+    $bothSettings['scripts']['pull-staging-content'] = 'echo custom staging pull';
+    file_put_contents($stagingComposer, json_encode($bothSettings, JSON_THROW_ON_ERROR));
+    $disableStaging = str_repeat("\n", 4) . "no\n" . str_repeat("\n", 7);
+    ok($run(['init', '--edit'], $disableStaging . "yes\n", $stagingProject));
+    check((require $stagingFile)['environments']['staging'] === null, 'Staging was not disabled.');
+    foreach (['push-staging-content', 'pull-staging-accounts', 'push-staging-accounts', 'pull-staging-logs'] as $name) {
+        unset($bothSettings['scripts'][$name]);
+    }
+    $productionComposer = file_get_contents($stagingComposer);
+    check(json_decode($productionComposer, true, flags: JSON_THROW_ON_ERROR) === $bothSettings, 'Disabling staging did not preserve exactly the expected Composer scripts.');
+    ok($run(['init', '--edit'], $disableStaging . "yes\n", $stagingProject));
+    check(file_get_contents($stagingComposer) === $productionComposer, 'Composer cleanup must be idempotent.');
+
     // Add aliases to an existing staging-only configuration, preserving unrelated
     // settings, empty JSON objects and scripts whose names are already occupied.
     $aliasProject = $base . '/alias-project';
